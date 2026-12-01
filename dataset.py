@@ -25,8 +25,30 @@ import random
 
 
 
-def get_dataloader(cfg, mode = 'train'):
+def get_dataloader(cfg, mode = 'train', df = None):
+    
+    transforms = Compose(
+    [
+        # Lê a imagem 2D a partir do caminho
+        LoadImaged(keys=["im"], image_only=True),
+        
+        # Garante a dimensão de canal no início: (H, W) -> (1, H, W)
+        # Necessário pois o AutoEncoder espera in_channels=1
+        EnsureChannelFirstd(keys=["im"]),
 
+
+        # Normaliza a intensidade para o intervalo [0, 1]
+        ScaleIntensityd(keys=["im"]),
+
+        
+
+        # Converte para torch.Tensor com tipo float32 e dispositivo correto
+        EnsureTyped(keys=["im"], dtype=torch.float32),
+    ]
+)
+
+    
+    
     if mode == 'train':
 
 
@@ -57,28 +79,6 @@ def get_dataloader(cfg, mode = 'train'):
         print(f"total number of val slices: {len(val_datadict)}")
 
 
-
-        transforms = Compose(
-            [
-                # Lê a imagem 2D a partir do caminho
-                LoadImaged(keys=["im"], image_only=True),
-                
-                # Garante a dimensão de canal no início: (H, W) -> (1, H, W)
-                # Necessário pois o AutoEncoder espera in_channels=1
-                EnsureChannelFirstd(keys=["im"]),
-
-
-                # Normaliza a intensidade para o intervalo [0, 1]
-                ScaleIntensityd(keys=["im"]),
-    
-                
-
-                # Converte para torch.Tensor com tipo float32 e dispositivo correto
-                EnsureTyped(keys=["im"], dtype=torch.float32),
-            ]
-        )
-
-
         rand_transforms = Compose([
                 RandRotate90d(
                         keys=["im"],
@@ -106,42 +106,62 @@ def get_dataloader(cfg, mode = 'train'):
     elif mode == 'test':
 
         # load dataset
-        df = pd.read_csv(cfg.train_csv)
-        df = df[df['Normal'] == 0]
-        df  = df.sample(n=1)
-        filepaths = [{"im": fname} for fname in df['Path']]
-        filepaths = [{"im": p['im'].replace('D:/Backup/Mestrado/dados/', '/home/jovyan/imgs/').replace('\\', '/')} for p in filepaths]
-        filepaths = [{"im": p['im'].replace('D:/Mestrado/dados/', '/home/jovyan/imgs/').replace('\\', '/')} for p in filepaths]
-        
-        random.shuffle(filepaths)
+        df = pd.read_csv(cfg.test_csv)
+        #df = df[df['Normal'] == 0]
+        #df = df.sample(n=1)
+
+        # Each item carries the image path plus the metadata
+        filepaths = [
+            {
+                "im": row["individual_path"],
+                "patient_id": row["patient_id"],
+                "dataset_id": row["dataset_id"],
+                "Normal": int(row["Normal"]),
+            }
+            for _, row in df.iterrows()
+        ]
+
+        ds = PersistentDataset(filepaths, transforms, cache_dir=cfg.cache_dir)
+        test_loader = DataLoader(ds, batch_size=cfg.val_batch_size, shuffle=False)
+
+        return test_loader
+
+
+    elif mode == 'selection':
         
 
-        deterministic_transforms = Compose(
-    [
-        LoadImaged(keys=["im"], image_only=False, reader=ITKReader(series_name="")),
-        EnsureTyped(keys=["im"]),
-        EnsureChannelFirstd(keys=["im"]),
-        ToDeviced(keys=["im"], device = cfg.device),
-        Orientationd(keys=["im"], axcodes="RAS"),
-        ScaleIntensityRanged(
-        keys=["im"],
-        a_min=-15,
-        a_max=85,
-        b_min=0.0,
-        b_max=1.0,
-        clip=True
-    ),
-        Spacingd(
-            keys=["im"],
-            pixdim=(1.0, 1.0, 1.0),
-            mode="bilinear"
-        ),
-        Resized(keys = ['im'], spatial_size = (160,192,96)),
-        DeleteItemsd(keys=["image_meta_dict"]),  # drop all metadata entirely
+        if df is None:
+            raise ValueError('Passe o objeto pandas DataFrame')
         
-        
-    ])
-        ds = PersistentDataset(filepaths, deterministic_transforms, cache_dir = cfg.cache_dir)
-        test_loader = DataLoader(ds, batch_size=1)
+        else:
+            
+            # load dataset
+            #df = df[df['Normal'] == 0]
+            #df = df.sample(n=1)
+            df = df.copy()
+            # Each item carries the image path plus the metadata
+            filepaths = [
+                {
+                    "im": row["individual_path"],
+                    "patient_id": row["patient_id"],
+                    "dataset_id": row["dataset_id"],
+                    "Normal": int(row["Normal"]),
+                }
+                for _, row in df.iterrows()
+            ]
+    
+            ds = PersistentDataset(filepaths, transforms, cache_dir=cfg.cache_dir)
+            test_loader = DataLoader(ds, batch_size=cfg.val_batch_size, shuffle=False)
+    
+            return test_loader
 
-        return(test_loader)
+
+        
+
+        
+
+        
+
+        
+
+        
